@@ -15,14 +15,14 @@ import os
 import sys
 import urllib.request
 
-TAG = "v6.3.0"
+TAG = "v8.0.0"
 BASE = "https://raw.githubusercontent.com/armel/uv-k1-k5v3-firmware-custom/%s/App/apps/" % TAG
 
 FILES = {
-    "app_api.h": "5c35078a85b45925dd0f85a947efc62f4c923467",
-    "app_overlay.h": "70e09febb92d543956bafcfa46ee8dcc7052e8e3",
+    "app_api.h": "959efd1dd02dbf7614531a555546b8591ca5e6f2",
+    "app_overlay.h": "3099d745d0c0c71235b089f7c72cc98e81abd061",
     "app_assets.py": "e30ee6e6afb2f52a44f1f4a83a6eee84e011cf7b",
-    "pack_app.py": "9ac2f7c4f3cea69e9e4da3d6146d21212edf5964",
+    "pack_app.py": "b48942bbfcbcb1bfd68d6fa11f4e3e38c4fa0ab6",
 }
 
 SDK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sdk")

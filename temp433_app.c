@@ -17,9 +17,9 @@
 /*
  * Temp 433 - 433 MHz wireless temperature sensors, receive only: no tx_*
  * service of the API is called and the app never writes REG_33 (RF path, PA
- * enable) itself; api->led() rewrites it from the resident's GPIO state, only
- * the green LED bit changes.  Work in progress: the receiver, 20 decoders and
- * the sensor table.
+ * enable) itself; api->led() and radio_ctl() rewrite it from the resident's
+ * GPIO state, only the green LED and the two RX path bits change.  Work in
+ * progress: the receiver, 20 decoders and the sensor table.
  *
  * Receiver: the BK4829 in AM with the RX filters bypassed (RAW), AFC off, the
  * widest RF filter and a fixed gain, so the RX audio on PA4 is the envelope of
@@ -28,9 +28,10 @@
  *         (the band of the sensors, their SAW resonators spread +-75 kHz),
  *         each reading SETTLE_MS after the retune (the RSSI reads low before).
  *   VFO   the VFO frequency only.
- * Started on 433.80-434.04 the app is in AUTO, anywhere else in VFO; on VHF
- * (the VFO's RF path, REG_33 untouched) it only says so.  Every frequency
- * keeps its own noise floor (RSSI, mean); a reading the sensitivity above it
+ * Started on 433.80-434.04 the app is in AUTO, anywhere else in VFO.  The RX
+ * path (VHF or UHF) goes with the mode, so AUTO works from a VHF VFO too; the
+ * loader restores the VFO's path on return.  Every frequency keeps its own
+ * noise floor (RSSI, mean); a reading the sensitivity above it
  * stops the sweep there (or on a neighbour clearly stronger), and PA4 is
  * sampled (20 kHz) into runs of on/off levels until the audio goes
  * quiet.  The runs are demodulated per timing family (PPM: the gap is the
@@ -71,7 +72,6 @@
 #define REG_73      0x73u
 #define CTRL_AF_DAC (1u << 9)          /* REG_30: AF DAC on, the audio reaches PA4 */
 #define WIDE_BW     0x7E28u            /* REG_43: widest RF filters, 25 kHz mode    */
-#define VHF_MAX     28000000u          /* x10 Hz: the VHF path ends at 280 MHz      */
 
 /* ---- search ---- */
 #define F_FIRST     43380000u          /* x10 Hz: 433.80 MHz                         */
@@ -120,8 +120,8 @@ enum { EMPTY, PACKET, DECODED };
 #define T_F         8u                 /* 0.1 F                                      */
 #define NO_HUM      0xFFu
 #define S_CARD      4u                 /* the state bits of draw()'s pieces: the card, */
-#define S_EMPTY     16u                /* no sensor yet, the key help (bit 3 VHF, bit */
-#define S_HELP      64u                /* 5 AUTO; bits 0-1 the card sensor's low)    */
+#define S_EMPTY     16u                /* no sensor yet, the key help (bit 5    */
+#define S_HELP      64u                /* AUTO; bits 0-1 the card sensor's low)      */
 #define S_EVERY     128u               /* the card: the sensor's period is known     */
 
 typedef struct {                       /* FAMS record of the assets (8 B)            */
@@ -182,9 +182,8 @@ typedef struct {                       /* a reading, and a row of the sensor tab
 /* ---- screen ---- */
 #define N_SENS      64u                /* sensors kept; a new one replaces the one  */
                                        /* heard longest ago.  On app_main's stack:  */
-                                       /* 28 B each; with 64 about 500 B of stack   */
-                                       /* stays free (emulator, Labs v6.3.0; the    */
-                                       /* user's choice: more sensors, less spare)  */
+                                       /* 28 B each; with 64 about 1 KB of stack    */
+                                       /* stays free (emulator, F4HWN v8.0.0)       */
 #define ROWS_SHOWN  6u                 /* table rows, frame buffer lines 0-5        */
 #define SLOT        73u                /* trend: 10 min in 8.192 s ticks            */
 
@@ -195,7 +194,8 @@ typedef struct {                       /* a reading, and a row of the sensor tab
 extern struct {
     uint8_t running, prev, saver, sens;
     bool spk;
-    uint8_t vhf, is_auto, pt, nrows, off, hold_pt, hold_w, aborted, pkt, card;
+    int8_t corr;                       /* the radio's dBm correction of the VFO's band */
+    uint8_t is_auto, pt, nrows, off, hold_pt, hold_w, aborted, pkt, card;
     uint8_t n, sel, top;               /* table: sensors, selected, first shown     */
     uint16_t ctrl, unk;                /* unk: packets no protocol took             */
     uint8_t degc;                      /* the app's saved config byte: 0 Fahrenheit, */
@@ -864,11 +864,12 @@ static void reset(void)
     g.unk = 0;
 }
 
-/* mode or frequency changed: the noise floor is learned again, no capture
- * meanwhile (the hold over every point) */
+/* mode or frequency changed: its RX path (VHF or UHF), and the noise floor is
+ * learned again, no capture meanwhile (the hold over every point) */
 SMALL static void retune(void)
 {
     G_BASE(gp);
+    gp->api->radio_ctl(APP_RADIO_RX_PATH, gp->is_auto ? F_FIRST : gp->vfo, NULL);
     memset(gp->floorq, 0, N_PTS * sizeof(uint16_t));
     gp->pt = NO_PT;
     gp->unk = 0;                        /* as reset() */
@@ -918,8 +919,8 @@ static char *put_age(char *o, uint32_t ms)
  * big digits of the main screen, the battery and the age), and of the card's
  * values written after the row's 32 columns (its place in the list, the
  * temperature trend with its arrow, min/max, the period, the readings).
- * Every fixed text of the screen (the title, AUTO / VFO, the VHF lines, the
- * VFO hint, the AUTO range) and the card are pieces of one list of the assets
+ * Every fixed text of the screen (the title, AUTO / VFO, the VFO hint,
+ * the AUTO range) and the card are pieces of one list of the assets
  * (PIECES, gen_assets.py), drawn by one loop, each when the screen's state
  * bits say so.
  * Line 6: a dotted line, then the selected sensor's frequency and level (the
@@ -953,71 +954,69 @@ static void draw(uint32_t now)
     asset(BMP_STATUS + (g.sens * 8u + tail) * STATUS_W, a->status_line + 55, STATUS_W);
     /* the state bits of the pieces (with the sensor's low, bits 0-1, on the
      * card) */
-    unsigned fl = (unsigned)g.is_auto << 5 | (unsigned)g.vhf << 3 | (g.n ? 0u : S_EMPTY);
-    if (!g.vhf) {                      /* VHF: the two lines of the pieces alone */
-        const unsigned first = g.card ? g.sel : g.top;   /* the card: one row, */
-        const sensor_t *e = TAB + first;                  /* built for its pieces */
-        for (uint8_t r = 0; r < ROWS_SHOWN && first + r < g.n; r++, e++) {
-            memset(b, ' ', ROW_BUF);        /* the name, space padded in the assets */
-            asset(T_NAME + e->proto * T_NAME_STRIDE, b, T_NAME_STRIDE);
-            b[10] = (char)('0' + e->ch);
-            rput(b + 15, putu(v, e->id));
-            rput(b + 21, put_temp(v, (uint32_t)e->t90, 400u));
-            b[21] = g.degc ? 'C' : 'F';
-            if (e->hum == NO_HUM)           /* right-aligned: the card's % in one place */
-                b[24] = b[25] = '-';
-            else {
-                rput(b + 26, putu(v, e->hum));
-                b[26] = '%';
+    unsigned fl = (unsigned)g.is_auto << 5 | (g.n ? 0u : S_EMPTY);
+    const unsigned first = g.card ? g.sel : g.top;   /* the card: one row,   */
+    const sensor_t *e = TAB + first;                 /* built for its pieces */
+    for (uint8_t r = 0; r < ROWS_SHOWN && first + r < g.n; r++, e++) {
+        memset(b, ' ', ROW_BUF);        /* the name, space padded in the assets */
+        asset(T_NAME + e->proto * T_NAME_STRIDE, b, T_NAME_STRIDE);
+        b[10] = (char)('0' + e->ch);
+        rput(b + 15, putu(v, e->id));
+        rput(b + 21, put_temp(v, (uint32_t)e->t90, 400u));
+        b[21] = g.degc ? 'C' : 'F';
+        if (e->hum == NO_HUM)           /* right-aligned: the card's % in one place */
+            b[24] = b[25] = '-';
+        else {
+            rput(b + 26, putu(v, e->hum));
+            b[26] = '%';
+        }
+        rput(b + 31, put_age(v, now - e->seen));
+        if (e->low & 1u)
+            b[31] = '!';
+        __builtin_memset(b + 32, 0, 4); /* the row's NUL, as one word store */
+                                        /* (columns 33-35 hold nothing)     */
+        if (g.card) {
+            fl |= S_CARD | e->low;
+            /* the card's values, left-aligned in their columns (spaces
+             * after them): its place in the list, readings, the period
+             * (with its label only once known), min and max */
+            char *o = putu(b + C_POS, g.sel + 1u);
+            *o++ = '/';
+            putu(o, g.n);
+            putu(b + C_RX, e->rx);
+            if (e->every != 0xFFu) {
+                fl |= S_EVERY;
+                put_age(b + C_EVERY, (uint32_t)e->every << 10);
             }
-            rput(b + 31, put_age(v, now - e->seen));
-            if (e->low & 1u)
-                b[31] = '!';
-            __builtin_memset(b + 32, 0, 4); /* the row's NUL, as one word store */
-                                            /* (columns 33-35 hold nothing)     */
-            if (g.card) {
-                fl |= S_CARD | e->low;
-                /* the card's values, left-aligned in their columns (spaces
-                 * after them): its place in the list, readings, the period
-                 * (with its label only once known), min and max */
-                char *o = putu(b + C_POS, g.sel + 1u);
+            put_temp(b + C_MIN, (uint32_t)e->tmin, 400u);
+            put_temp(b + C_MAX, (uint32_t)e->tmax, 400u);
+            /* the change of the temperature since the trend reference,
+             * over how long (none for the first reading alone): one of
+             * 3 arrows (down, =, up) by its sign, 5 px in the 2 cells
+             * before it, on line 1 */
+            const unsigned span = (uint16_t)((e->seen >> 13) - e->ref);
+            if (span) {
+                const int d = e->t90 - (int16_t)(e->ref >> 16);
+                asset(BMP_TREND + TREND_W + (unsigned)((d > 0) - (d < 0)) * TREND_W,
+                      a->fb[1] + 1, TREND_W);
+                o = put_temp(b + C_TD + 2, (uint32_t)(d < 0 ? -d : d), 0u);
+                *o++ = b[21];
                 *o++ = '/';
-                putu(o, g.n);
-                putu(b + C_RX, e->rx);
-                if (e->every != 0xFFu) {
-                    fl |= S_EVERY;
-                    put_age(b + C_EVERY, (uint32_t)e->every << 10);
-                }
-                put_temp(b + C_MIN, (uint32_t)e->tmin, 400u);
-                put_temp(b + C_MAX, (uint32_t)e->tmax, 400u);
-                /* the change of the temperature since the trend reference,
-                 * over how long (none for the first reading alone): one of
-                 * 3 arrows (down, =, up) by its sign, 5 px in the 2 cells
-                 * before it, on line 1 */
-                const unsigned span = (uint16_t)((e->seen >> 13) - e->ref);
-                if (span) {
-                    const int d = e->t90 - (int16_t)(e->ref >> 16);
-                    asset(BMP_TREND + TREND_W + (unsigned)((d > 0) - (d < 0)) * TREND_W,
-                          a->fb[1] + 1, TREND_W);
-                    o = put_temp(b + C_TD + 2, (uint32_t)(d < 0 ? -d : d), 0u);
-                    *o++ = b[21];
-                    *o++ = '/';
-                    put_age(o, span << 13);
-                }
-                break;
+                put_age(o, span << 13);
             }
-            tiny(b, r * 8u + 1u);
-            if ((uint8_t)(g.top + r) == g.sel)
-                for (unsigned x = 0; x < 128u; x++)
-                    a->fb[r][x] ^= 0xFFu;
+            break;
         }
-        /* rows 3-5 free (3 sensors or fewer, not the card): the key help
-         * there, its texts (pieces too) read into the row buffer, which the
-         * rows above are done with */
-        if (!g.card && g.n <= 3u) {
-            fl |= S_HELP;
-            asset(HELP, b, HELP_SIZE);
-        }
+        tiny(b, r * 8u + 1u);
+        if ((uint8_t)(g.top + r) == g.sel)
+            for (unsigned x = 0; x < 128u; x++)
+                a->fb[r][x] ^= 0xFFu;
+    }
+    /* rows 3-5 free (3 sensors or fewer, not the card): the key help
+     * there, its texts (pieces too) read into the row buffer, which the
+     * rows above are done with */
+    if (!g.card && g.n <= 3u) {
+        fl |= S_HELP;
+        asset(HELP, b, HELP_SIZE);
     }
     /* Each piece, read one at a time (read with the UI texts, the list saved
      * 8 B of code but took 136 B more stack): an app_api_t service by its
@@ -1038,20 +1037,18 @@ static void draw(uint32_t now)
             (t, c.x, c.a1, c.a2, c.a3, c.a4);
         t[c.len] = end;
     }
-    if (g.vhf)
-        return;
 
     /* the selected sensor: where (its point of the sweep, NO_PT: the VFO)
      * and how strong; with no sensor the VFO frequency, or in AUTO nothing
      * here (the range "433.80-434.04" is a piece) */
     char *o = b;
-    const sensor_t *const e = TAB + g.sel;
+    const sensor_t *const cur = TAB + g.sel;
     if (g.n || !g.is_auto) {
-        o = put_freq(b, g.n && e->pt != NO_PT ? F_FIRST + e->pt * F_STEP : g.vfo);
+        o = put_freq(b, g.n && cur->pt != NO_PT ? F_FIRST + cur->pt * F_STEP : g.vfo);
         if (g.n) {
             *o++ = ' ';
             *o++ = '-';
-            o = putu(o, 160u - e->rssi);
+            o = putu(o, (uint32_t)(160 - g.corr - cur->rssi));
             *o++ = 'd';
             *o++ = 'B';
             *o++ = 'm';
@@ -1116,10 +1113,8 @@ static void keys(void)
         A->cfg_save(&g.degc, 1);
         break;
     case APP_KEY_5:
-        if (!g.vhf) {
-            g.is_auto ^= 1u;
-            retune();
-        }
+        g.is_auto ^= 1u;
+        retune();
         break;
     /* raw keys, as the F4HWN list apps: UP / LEFT on the K1 goes up the list */
     case APP_KEY_UP:                   /* draw() scrolls to the selection */
@@ -1155,7 +1150,9 @@ void app_main(const app_api_t *api)
     api->af_capture_open();            /* PA4 bias and ADC channel 4, restored by close */
     backlight_on();
     g.vfo = api->rx_freq();
-    g.vhf = g.vfo < VHF_MAX;
+    app_radio_info_t info;
+    api->radio_ctl(APP_RADIO_INFO, 0, &info);
+    g.corr = info.dbm_corr;
     g.is_auto = g.vfo >= F_FIRST && g.vfo <= F_FIRST + (N_PTS - 1u) * F_STEP;
     const uint16_t reg2b = api->bk_read(REG_2B);   /* the loader's retune leaves it in AM */
     api->bk_write(REG_RX_BW, WIDE_BW);
@@ -1185,10 +1182,7 @@ void app_main(const app_api_t *api)
             api->blit_full();
             g.next_draw = t + 500u;
         }
-        if (g.vhf)
-            api->delay_ms(20);
-        else
-            scan(t);
+        scan(t);
         api->backlight_update();
     }
 
