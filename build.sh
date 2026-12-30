@@ -9,8 +9,8 @@ cd "$(dirname "$0")"
 
 APP=temp433
 APP_NAME="Temp 433"
-APP_VER="0.5"
-APP_API_MIN=3
+APP_VER="0.6"
+APP_API_MIN=5
 APP_VMA=${APP_VMA:-0x20000280}
 OUT="${APP_NAME// /}"
 PYTHON=${PYTHON:-python3}

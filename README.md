@@ -27,9 +27,10 @@ A receive-only overlay app for the
 
 ## Requirements
 
-- A Quansheng UV-K1 or UV-K5 V3 with F4HWN Labs v6.3.0 or later, or a later
-  edition with overlay apps (API level 3 or higher).
-- Tested on a UV-K1 with F4HWN Labs v6.3.0.
+- A Quansheng UV-K1 or UV-K5 V3 with F4HWN Fusion v8.0.0 or later (API level 5).
+- F4HWN Labs v6.3.0 and Fusion v7.0.0 have another app format: there use
+  Temp 433 v0.5 from the [Releases](https://github.com/Maciekbac/temp433/releases)
+  page. That version shows `NO APP` on v8.
 
 ## Install
 
@@ -77,11 +78,13 @@ below.
 bottom line shows that sensor's details:
 
 ```
-433.920 -84dBm              ?3
+433.920 -91dBm              ?3
 ```
 
 - `433.920`: the frequency it was last heard on.
-- `-84dBm`: its signal level.
+- `-91dBm`: its signal level, with the radio's own dBm correction for the band of
+  the VFO, as on the main screen (the bands differ by a few dB, so a level read
+  from a VHF VFO is a little off).
 - The inverted `?3` at the right counts the packets no decoder recognised:
   sensors of other kinds, or damaged frames. It is a count for the whole app,
   not for the selected sensor.
@@ -103,13 +106,11 @@ and DOWN go to the next sensor's card, `MENU` or `EXIT` back to the table.
 | `RX` | `RX 7` | readings received (it stops at 255) |
 | `BATTERY` | `BATTERY OK` | battery state, `LOW` when the sensor says so |
 
-**5. Listen on one frequency.** Started anywhere else on UHF, the app listens
-on the VFO frequency only (VFO mode) and, until a sensor is heard, reminds you
-that key `5` searches the whole band:
+**5. Listen on one frequency.** Started anywhere else, the app listens on the
+VFO frequency only (VFO mode) and, until a sensor is heard, reminds you that key
+`5` searches the whole band (AUTO), from a VHF frequency too:
 
 ![VFO mode, nothing heard yet](docs/vfo-hint.png)
-
-On VHF the app asks you to tune the VFO to 433.920 first.
 
 ## Keys
 

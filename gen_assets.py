@@ -49,8 +49,6 @@ UI = [
     ("T_AUTO",   "AUTO "),
     ("T_VFO",    "VFO "),
     ("T_RANGE",  RANGE),                                  # AUTO with no sensor, bottom line
-    ("T_VHF1",   "No 433 sensors on VHF"),
-    ("T_VHF2",   "Tune the VFO to 433.920"),
     ("T_HINT",   "5: search " + RANGE + " (AUTO)"),       # VFO, empty table
     # the card (CARD below)
     ("T_CH",     "CH"),
@@ -97,7 +95,7 @@ TREND = [[0x04, 0x0C, 0x1C, 0x0C, 0x04],    # down
 # drawn by draw() in temp433_app.c: pieces of UI texts or of the table row,
 # each drawn by an app_api_t service (its pointer index) with the arguments
 # after the text, when (state & mask) == val.  The state bits: LOW / NOBAT
-# (the card sensor's low: battery low, no battery state sent), CARD_ON, VHF,
+# (the card sensor's low: battery low, no battery state sent), CARD_ON,
 # EMPTY (no sensor yet), AUTO.  Pieces of the row: ROW(column, length); its
 # columns: 0-8 model, 10 channel, 12-14 ID, 16-20 temperature
 # (right-aligned), 21 C or F, 23-25 humidity (right-aligned or --), 26 % (a space
@@ -110,7 +108,7 @@ TREND = [[0x04, 0x0C, 0x1C, 0x0C, 0x04],    # down
 FN_BOLD, FN_TINY, FN_INV, FN_BIG, FN_BATT = 6, 7, 16, 17, 30
 # print_bold(s, x, end, line), print_tiny(s, x, y, statusbar, fill), print_inverse(s, x, line,
 # statusbar, fill, end_x), display_freq(s, x, line, center), draw_battery()
-LOW, NOBAT, CARD_ON, VHF, EMPTY, AUTO, HELP = 1, 2, 4, 8, 16, 32, 64    # S_CARD, S_EMPTY, S_HELP in temp433_app.c
+LOW, NOBAT, CARD_ON, EMPTY, AUTO, HELP = 1, 2, 4, 16, 32, 64    # S_CARD, S_EMPTY, S_HELP in temp433_app.c
 # the card's values (column, width): its place in the list ("3/12"),
 # readings, the period, min, max, the trend (2 cells for its mark, then
 # "0.3C/14m")
@@ -139,13 +137,12 @@ PIECES = [
     (FN_INV, "T_TITLE", 2, 0, 1, 1, 2 + 4 * 8, (0, 0)),     # the title capsule, 8 characters
     (FN_BATT, ROW(0, 1), 0, 0, 0, 0, 0, (0, 0)),            # the radio's battery (no text)
     tiny("T_AUTO", 37, 1, (AUTO, AUTO), 1), tiny("T_VFO", 37, 1, (AUTO, 0), 1),
-    # on VHF only these two lines; in VFO with no sensor yet the hint to search
-    # (1 px from the left edge, as the key help)
-    tiny("T_VHF1", 1, 17, (VHF, VHF)), tiny("T_VHF2", 1, 25, (VHF, VHF)),
-    tiny("T_HINT", 1, 17, (VHF | EMPTY | AUTO, EMPTY)),
+    # in VFO with no sensor yet the hint to search (1 px from the left edge, as
+    # the key help)
+    tiny("T_HINT", 1, 17, (EMPTY | AUTO, EMPTY)),
     # the bottom line in AUTO with no sensor yet: the range (draw() writes
     # nothing there then; the dotted line and ?N come after it)
-    tiny("T_RANGE", 0, 50, (VHF | EMPTY | AUTO, EMPTY | AUTO)),
+    tiny("T_RANGE", 0, 50, (EMPTY | AUTO, EMPTY | AUTO)),
     # the card:
     #   NEXUS            CH1 ID136 [3/12 ]  (the longest bold name ends at 63)
     #   v0.3C/14m  MIN -3.1  MAX 9.0         (the mark drawn by draw())
